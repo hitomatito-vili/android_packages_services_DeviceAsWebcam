@@ -53,6 +53,7 @@ class SdkFrameProvider : public FrameProvider,
             mBufferIdToAHardwareBuffer;  // guarded by mMapLock
     uint32_t mNextBufferId = 0;          // guarded by mMapLock
     std::shared_ptr<Encoder> mEncoder;
+    bool mGpuDisabled = false;
 };
 
 }  // namespace webcam

@@ -15,6 +15,7 @@
  */
 
 #include <DeviceAsWebcamServiceManager.h>
+#include <android-base/properties.h>
 #include <linux/videodev2.h>
 #include <log/log.h>
 #include <utility>
@@ -28,7 +29,8 @@ namespace android {
 namespace webcam {
 
 SdkFrameProvider::SdkFrameProvider(std::shared_ptr<BufferProducer> producer, CameraConfig config)
-    : FrameProvider(std::move(producer), config) {
+    : FrameProvider(std::move(producer), config),
+      mGpuDisabled(android::base::GetBoolProperty("ro.usb.uvc.disable_video_encode_flag", false)) {
     // Set stream configuration in java service.
     mEncoder = std::make_shared<Encoder>(config, this);
     if (!(mEncoder->isInited())) {
@@ -98,15 +100,29 @@ Status SdkFrameProvider::getHardwareBufferDescFromHardwareBuffer(AHardwareBuffer
       yuvDesc.yDataLength = planes.planes[0].rowStride * (height - 1) + width;
       yuvDesc.yRowStride = planes.planes[0].rowStride;
 
-      yuvDesc.uData = (uint8_t*) planes.planes[1].data;
-      yuvDesc.uDataLength = planes.planes[1].rowStride * (height / 2 - 1) +
-          (planes.planes[1].pixelStride * width / 2 - 1) + 1;
-      yuvDesc.uRowStride = planes.planes[1].rowStride;
+      if (!mGpuDisabled) {
+        // Gpu encoding has a swizzling bug where the U and V channels are inverted, breaking the contract of
+        // `AHardwareBuffer_lockPlanes`
+        yuvDesc.vData = (uint8_t*) planes.planes[1].data;
+        yuvDesc.vDataLength = planes.planes[1].rowStride * (height / 2 - 1) +
+            (planes.planes[1].pixelStride * width / 2 - 1) + 1;
+        yuvDesc.vRowStride = planes.planes[1].rowStride;
 
-      yuvDesc.vData = (uint8_t*) planes.planes[2].data;
-      yuvDesc.vDataLength = planes.planes[2].rowStride * (height / 2 - 1) +
-          (planes.planes[2].pixelStride * width / 2 - 1) + 1;
-      yuvDesc.vRowStride = planes.planes[2].rowStride;
+        yuvDesc.uData = (uint8_t*) planes.planes[2].data;
+        yuvDesc.uDataLength = planes.planes[2].rowStride * (height / 2 - 1) +
+            (planes.planes[2].pixelStride * width / 2 - 1) + 1;
+        yuvDesc.uRowStride = planes.planes[2].rowStride;
+      } else {
+        yuvDesc.uData = (uint8_t*) planes.planes[1].data;
+        yuvDesc.uDataLength = planes.planes[1].rowStride * (height / 2 - 1) +
+            (planes.planes[1].pixelStride * width / 2 - 1) + 1;
+        yuvDesc.uRowStride = planes.planes[1].rowStride;
+
+        yuvDesc.vData = (uint8_t*) planes.planes[2].data;
+        yuvDesc.vDataLength = planes.planes[2].rowStride * (height / 2 - 1) +
+            (planes.planes[2].pixelStride * width / 2 - 1) + 1;
+        yuvDesc.vRowStride = planes.planes[2].rowStride;
+      }
 
       // Pixel stride is the same for u and v planes
       yuvDesc.uvPixelStride = planes.planes[1].pixelStride;
